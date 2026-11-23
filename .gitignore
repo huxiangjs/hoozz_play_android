@@ -4,6 +4,7 @@
 *.pyc
 *.swp
 .DS_Store
+/AGENTS.md
 .atom/
 .build/
 .buildlog/

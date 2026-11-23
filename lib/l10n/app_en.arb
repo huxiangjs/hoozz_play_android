@@ -442,5 +442,79 @@
   "gridSmartIr": "SMART IR",
   "gridSensor": "SENSOR",
   "gridPwdSync": "PWD SYNC",
-  "gridSwitch": "SWITCH"
+  "gridSwitch": "SWITCH",
+  "gridVa": "VA",
+
+  "vaPermissionDenied": "Microphone permission denied",
+  "vaStreamError": "Audio stream error: {error}",
+  "@vaStreamError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "vaStartFailed": "Failed to start: {error}",
+  "@vaStartFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+
+  "vaSettingsTitle": "Voice Assistant Settings",
+  "vaServer": "Server",
+  "vaServerHost": "Host",
+  "vaHostHint": "PC-side IP",
+  "vaServerPort": "Port",
+  "vaKey": "Key",
+  "vaKeyHint": "16 ASCII chars, must match the PC side",
+  "vaKeyLength": "16 characters",
+  "vaKeyAscii": "ASCII only",
+  "vaVad": "Voice Activity Detection",
+  "vaVadEnable": "F mode only: send speech segments only (choppy uplink)",
+  "vaConnection": "Connection",
+  "vaNotConfigured": "Not configured",
+  "vaConnecting": "Connecting...",
+  "vaConnected": "Connected to {hostPort}",
+  "@vaConnected": {
+    "placeholders": {
+      "hostPort": {
+        "type": "String"
+      }
+    }
+  },
+  "vaVerifying": "Verifying key...",
+  "vaTestFailed": "Key verification failed: the server key does not match",
+  "vaConnectFailed": "Cannot connect to the server",
+  "vaKeyMismatch": "Key mismatch",
+  "vaKeyUnverified": "Key not verified (no TEST reply)",
+  "vaConnectFailedReason": "Connection failed: {reason}",
+  "@vaConnectFailedReason": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "vaSave": "Save",
+  "vaLink": "LINK",
+  "vaVadError": "VAD init failed: {error}",
+  "@vaVadError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "vaPlayerError": "Playback init failed: {error}",
+  "@vaPlayerError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "vaOverlayPermission": "Grant the \"display over other apps\" permission to see the background-recording icon"
 }

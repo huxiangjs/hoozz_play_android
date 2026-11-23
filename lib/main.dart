@@ -17,6 +17,7 @@ import 'pages/settings_author.dart';
 import 'pages/settings_license.dart';
 import 'pages/settings_vpn.dart';
 import 'pages/mlx90640.dart';
+import 'pages/voice_assistant.dart';
 import "pages/remote_switch.dart";
 import "pages/tools_esptouch.dart";
 import "pages/device_list.dart";
@@ -102,6 +103,7 @@ class _HoozzPlayAppState extends State<HoozzPlayApp> {
         '/pwd_sync': (context) =>
             DeviceListHomePage(DeviceBindingList.idPwdSync),
         '/switch': (context) => DeviceListHomePage(DeviceBindingList.idSwitch),
+        '/va': (context) => const VoiceAssistantPage(),
       },
     );
   }

@@ -139,9 +139,14 @@ class TcpCrypto {
       developer.log('Frame too large: ${plaintext.length}', name: _logName);
       return false;
     }
+    Uint8List frame = _buildFrame(plaintext);
     try {
-      _socket.add(_buildFrame(plaintext));
-      await _socket.flush();
+      // No flush: Socket.add already hands the bytes to the OS socket
+      // (TCP guarantees order and delivery), and a still-pending flush()
+      // makes the next add() throw "Bad state: StreamSink is bound to a
+      // stream" — back-to-back frames (the END + BEGIN of a VAD-mode
+      // restart) would silently lose the second one.
+      _socket.add(frame);
     } catch (e) {
       developer.log('Send frame failed: $e', name: _logName);
       return false;

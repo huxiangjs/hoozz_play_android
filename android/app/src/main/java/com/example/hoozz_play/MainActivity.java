@@ -28,11 +28,22 @@ import com.example.hoozz_play.adapter.UpdateAdapter;
 public class MainActivity extends FlutterActivity {
     private final String TAG = MainActivity.class.getSimpleName();
 
+    private VaNativePlugin vaNativePlugin;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         /* No sleep */
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (vaNativePlugin != null) {
+            vaNativePlugin.dispose();
+            vaNativePlugin = null;
+        }
+        super.onDestroy();
     }
 
     @Override
@@ -70,6 +81,12 @@ public class MainActivity extends FlutterActivity {
 	/* Update */
 	new MethodChannel(flutterEngine.getDartExecutor().getBinaryMessenger(), "UPDATE_METHOD")
                 .setMethodCallHandler(new UpdateAdapter(getBaseContext()));
+	/* Voice Assistant (Silero VAD + PCM playback for the PC link) */
+        vaNativePlugin = new VaNativePlugin(getBaseContext());
+        MethodChannel vaChannel = new MethodChannel(
+                flutterEngine.getDartExecutor().getBinaryMessenger(),
+                VaNativePlugin.CHANNEL_NAME);
+        vaChannel.setMethodCallHandler(vaNativePlugin);
         Log.d(TAG, "configureFlutterEngine done");
     }
 

@@ -19,3 +19,29 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+------------------------------------------------------------------------
+Third-party components
+------------------------------------------------------------------------
+
+This app includes the following third-party components, each under its
+own license:
+
+1. Silero VAD model (android/app/src/main/assets/silero_vad.onnx)
+   Copyright (c) 2020-present Silero Team
+   MIT license (full text: assets/silero_vad_LICENSE.txt)
+   https://github.com/snakers4/silero-vad
+
+2. Voice activity detection logic (android/app/src/main/java/
+   com/example/hoozz_play/SileroVad.kt)
+   Port of the reference implementation from the "silero" module of
+   gkonovalov/android-vad
+   Copyright (c) 2023-2025 Georgiy Konovalov
+   MIT license
+   https://github.com/gkonovalov/android-vad
+
+3. ONNX Runtime for Android (com.microsoft.onnxruntime:onnxruntime-android)
+   Copyright (c) Microsoft Corporation
+   MIT license
+   https://github.com/microsoft/onnxruntime

@@ -599,4 +599,106 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get gridSwitch => '开关';
+
+  @override
+  String get gridVa => '语音助手';
+
+  @override
+  String get vaPermissionDenied => '麦克风权限被拒绝';
+
+  @override
+  String vaStreamError(String error) {
+    return '音频流错误: $error';
+  }
+
+  @override
+  String vaStartFailed(String error) {
+    return '启动失败: $error';
+  }
+
+  @override
+  String get vaSettingsTitle => '语音助手设置';
+
+  @override
+  String get vaServer => '服务器';
+
+  @override
+  String get vaServerHost => '主机地址';
+
+  @override
+  String get vaHostHint => 'PC 端 IP';
+
+  @override
+  String get vaServerPort => '端口';
+
+  @override
+  String get vaKey => '密钥';
+
+  @override
+  String get vaKeyHint => '16 位 ASCII，须与 PC 端一致';
+
+  @override
+  String get vaKeyLength => '16 个字符';
+
+  @override
+  String get vaKeyAscii => '仅限 ASCII';
+
+  @override
+  String get vaVad => '语音活动检测';
+
+  @override
+  String get vaVadEnable => '仅限 F 模式：只发送语音片段（上行断续）';
+
+  @override
+  String get vaConnection => '连接';
+
+  @override
+  String get vaNotConfigured => '未配置';
+
+  @override
+  String get vaConnecting => '连接中...';
+
+  @override
+  String vaConnected(String hostPort) {
+    return '已连接 $hostPort';
+  }
+
+  @override
+  String get vaVerifying => '验证密钥中...';
+
+  @override
+  String get vaTestFailed => '密钥验证失败：服务器密钥不匹配';
+
+  @override
+  String get vaConnectFailed => '无法连接服务器';
+
+  @override
+  String get vaKeyMismatch => '密钥不匹配';
+
+  @override
+  String get vaKeyUnverified => '密钥未验证（TEST 无应答）';
+
+  @override
+  String vaConnectFailedReason(String reason) {
+    return '连接失败：$reason';
+  }
+
+  @override
+  String get vaSave => '保存';
+
+  @override
+  String get vaLink => '链路';
+
+  @override
+  String vaVadError(String error) {
+    return 'VAD 初始化失败: $error';
+  }
+
+  @override
+  String vaPlayerError(String error) {
+    return '播放初始化失败: $error';
+  }
+
+  @override
+  String get vaOverlayPermission => '请授予“显示在其他应用上层”权限，以显示后台录音悬浮图标';
 }

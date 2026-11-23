@@ -40,6 +40,7 @@ class _HoozzPlayHomePageState extends State<HoozzPlayHomePage> {
     _ItemInfo('images/product_view_sensor.png', 'SENSOR', '/sensor'),
     _ItemInfo('images/product_view_pwd_sync.png', 'PWD SYNC', '/pwd_sync'),
     _ItemInfo('images/product_view_switch.png', 'SWITCH', '/switch'),
+    _ItemInfo('images/product_view_va.png', 'VA', '/va'),
   ];
   bool _vpnValid = true;
   bool _vpnState = false;
@@ -63,6 +64,8 @@ class _HoozzPlayHomePageState extends State<HoozzPlayHomePage> {
         return l10n.gridPwdSync;
       case 'SWITCH':
         return l10n.gridSwitch;
+      case 'VA':
+        return l10n.gridVa;
       default:
         return name;
     }

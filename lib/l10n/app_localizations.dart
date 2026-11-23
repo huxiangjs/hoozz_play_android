@@ -1153,6 +1153,186 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'SWITCH'**
   String get gridSwitch;
+
+  /// No description provided for @gridVa.
+  ///
+  /// In en, this message translates to:
+  /// **'VA'**
+  String get gridVa;
+
+  /// No description provided for @vaPermissionDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'Microphone permission denied'**
+  String get vaPermissionDenied;
+
+  /// No description provided for @vaStreamError.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio stream error: {error}'**
+  String vaStreamError(String error);
+
+  /// No description provided for @vaStartFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to start: {error}'**
+  String vaStartFailed(String error);
+
+  /// No description provided for @vaSettingsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Voice Assistant Settings'**
+  String get vaSettingsTitle;
+
+  /// No description provided for @vaServer.
+  ///
+  /// In en, this message translates to:
+  /// **'Server'**
+  String get vaServer;
+
+  /// No description provided for @vaServerHost.
+  ///
+  /// In en, this message translates to:
+  /// **'Host'**
+  String get vaServerHost;
+
+  /// No description provided for @vaHostHint.
+  ///
+  /// In en, this message translates to:
+  /// **'PC-side IP'**
+  String get vaHostHint;
+
+  /// No description provided for @vaServerPort.
+  ///
+  /// In en, this message translates to:
+  /// **'Port'**
+  String get vaServerPort;
+
+  /// No description provided for @vaKey.
+  ///
+  /// In en, this message translates to:
+  /// **'Key'**
+  String get vaKey;
+
+  /// No description provided for @vaKeyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'16 ASCII chars, must match the PC side'**
+  String get vaKeyHint;
+
+  /// No description provided for @vaKeyLength.
+  ///
+  /// In en, this message translates to:
+  /// **'16 characters'**
+  String get vaKeyLength;
+
+  /// No description provided for @vaKeyAscii.
+  ///
+  /// In en, this message translates to:
+  /// **'ASCII only'**
+  String get vaKeyAscii;
+
+  /// No description provided for @vaVad.
+  ///
+  /// In en, this message translates to:
+  /// **'Voice Activity Detection'**
+  String get vaVad;
+
+  /// No description provided for @vaVadEnable.
+  ///
+  /// In en, this message translates to:
+  /// **'F mode only: send speech segments only (choppy uplink)'**
+  String get vaVadEnable;
+
+  /// No description provided for @vaConnection.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection'**
+  String get vaConnection;
+
+  /// No description provided for @vaNotConfigured.
+  ///
+  /// In en, this message translates to:
+  /// **'Not configured'**
+  String get vaNotConfigured;
+
+  /// No description provided for @vaConnecting.
+  ///
+  /// In en, this message translates to:
+  /// **'Connecting...'**
+  String get vaConnecting;
+
+  /// No description provided for @vaConnected.
+  ///
+  /// In en, this message translates to:
+  /// **'Connected to {hostPort}'**
+  String vaConnected(String hostPort);
+
+  /// No description provided for @vaVerifying.
+  ///
+  /// In en, this message translates to:
+  /// **'Verifying key...'**
+  String get vaVerifying;
+
+  /// No description provided for @vaTestFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Key verification failed: the server key does not match'**
+  String get vaTestFailed;
+
+  /// No description provided for @vaConnectFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot connect to the server'**
+  String get vaConnectFailed;
+
+  /// No description provided for @vaKeyMismatch.
+  ///
+  /// In en, this message translates to:
+  /// **'Key mismatch'**
+  String get vaKeyMismatch;
+
+  /// No description provided for @vaKeyUnverified.
+  ///
+  /// In en, this message translates to:
+  /// **'Key not verified (no TEST reply)'**
+  String get vaKeyUnverified;
+
+  /// No description provided for @vaConnectFailedReason.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection failed: {reason}'**
+  String vaConnectFailedReason(String reason);
+
+  /// No description provided for @vaSave.
+  ///
+  /// In en, this message translates to:
+  /// **'Save'**
+  String get vaSave;
+
+  /// No description provided for @vaLink.
+  ///
+  /// In en, this message translates to:
+  /// **'LINK'**
+  String get vaLink;
+
+  /// No description provided for @vaVadError.
+  ///
+  /// In en, this message translates to:
+  /// **'VAD init failed: {error}'**
+  String vaVadError(String error);
+
+  /// No description provided for @vaPlayerError.
+  ///
+  /// In en, this message translates to:
+  /// **'Playback init failed: {error}'**
+  String vaPlayerError(String error);
+
+  /// No description provided for @vaOverlayPermission.
+  ///
+  /// In en, this message translates to:
+  /// **'Grant the \"display over other apps\" permission to see the background-recording icon'**
+  String get vaOverlayPermission;
 }
 
 class _AppLocalizationsDelegate

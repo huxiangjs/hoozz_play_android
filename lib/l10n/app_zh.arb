@@ -191,5 +191,79 @@
   "gridSmartIr": "红外遥控器",
   "gridSensor": "传感器",
   "gridPwdSync": "密码同步器",
-  "gridSwitch": "开关"
+  "gridSwitch": "开关",
+  "gridVa": "语音助手",
+
+  "vaPermissionDenied": "麦克风权限被拒绝",
+  "vaStreamError": "音频流错误: {error}",
+  "@vaStreamError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "vaStartFailed": "启动失败: {error}",
+  "@vaStartFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+
+  "vaSettingsTitle": "语音助手设置",
+  "vaServer": "服务器",
+  "vaServerHost": "主机地址",
+  "vaHostHint": "PC 端 IP",
+  "vaServerPort": "端口",
+  "vaKey": "密钥",
+  "vaKeyHint": "16 位 ASCII，须与 PC 端一致",
+  "vaKeyLength": "16 个字符",
+  "vaKeyAscii": "仅限 ASCII",
+  "vaVad": "语音活动检测",
+  "vaVadEnable": "仅限 F 模式：只发送语音片段（上行断续）",
+  "vaConnection": "连接",
+  "vaNotConfigured": "未配置",
+  "vaConnecting": "连接中...",
+  "vaConnected": "已连接 {hostPort}",
+  "@vaConnected": {
+    "placeholders": {
+      "hostPort": {
+        "type": "String"
+      }
+    }
+  },
+  "vaVerifying": "验证密钥中...",
+  "vaTestFailed": "密钥验证失败：服务器密钥不匹配",
+  "vaConnectFailed": "无法连接服务器",
+  "vaKeyMismatch": "密钥不匹配",
+  "vaKeyUnverified": "密钥未验证（TEST 无应答）",
+  "vaConnectFailedReason": "连接失败：{reason}",
+  "@vaConnectFailedReason": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "vaSave": "保存",
+  "vaLink": "链路",
+  "vaVadError": "VAD 初始化失败: {error}",
+  "@vaVadError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "vaPlayerError": "播放初始化失败: {error}",
+  "@vaPlayerError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "vaOverlayPermission": "请授予“显示在其他应用上层”权限，以显示后台录音悬浮图标"
 }

@@ -605,4 +605,109 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get gridSwitch => 'SWITCH';
+
+  @override
+  String get gridVa => 'VA';
+
+  @override
+  String get vaPermissionDenied => 'Microphone permission denied';
+
+  @override
+  String vaStreamError(String error) {
+    return 'Audio stream error: $error';
+  }
+
+  @override
+  String vaStartFailed(String error) {
+    return 'Failed to start: $error';
+  }
+
+  @override
+  String get vaSettingsTitle => 'Voice Assistant Settings';
+
+  @override
+  String get vaServer => 'Server';
+
+  @override
+  String get vaServerHost => 'Host';
+
+  @override
+  String get vaHostHint => 'PC-side IP';
+
+  @override
+  String get vaServerPort => 'Port';
+
+  @override
+  String get vaKey => 'Key';
+
+  @override
+  String get vaKeyHint => '16 ASCII chars, must match the PC side';
+
+  @override
+  String get vaKeyLength => '16 characters';
+
+  @override
+  String get vaKeyAscii => 'ASCII only';
+
+  @override
+  String get vaVad => 'Voice Activity Detection';
+
+  @override
+  String get vaVadEnable =>
+      'F mode only: send speech segments only (choppy uplink)';
+
+  @override
+  String get vaConnection => 'Connection';
+
+  @override
+  String get vaNotConfigured => 'Not configured';
+
+  @override
+  String get vaConnecting => 'Connecting...';
+
+  @override
+  String vaConnected(String hostPort) {
+    return 'Connected to $hostPort';
+  }
+
+  @override
+  String get vaVerifying => 'Verifying key...';
+
+  @override
+  String get vaTestFailed =>
+      'Key verification failed: the server key does not match';
+
+  @override
+  String get vaConnectFailed => 'Cannot connect to the server';
+
+  @override
+  String get vaKeyMismatch => 'Key mismatch';
+
+  @override
+  String get vaKeyUnverified => 'Key not verified (no TEST reply)';
+
+  @override
+  String vaConnectFailedReason(String reason) {
+    return 'Connection failed: $reason';
+  }
+
+  @override
+  String get vaSave => 'Save';
+
+  @override
+  String get vaLink => 'LINK';
+
+  @override
+  String vaVadError(String error) {
+    return 'VAD init failed: $error';
+  }
+
+  @override
+  String vaPlayerError(String error) {
+    return 'Playback init failed: $error';
+  }
+
+  @override
+  String get vaOverlayPermission =>
+      'Grant the \"display over other apps\" permission to see the background-recording icon';
 }

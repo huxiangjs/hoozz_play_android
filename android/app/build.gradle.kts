@@ -61,6 +61,14 @@ android {
         versionCode = flutter.versionCode
         versionName = flutter.versionName
         buildConfigField("String", "GIT_COMMIT_HASH", "\"${gitCommitHash()}\"")
+
+        /* One APK that runs both on the arm64 phone and the x86_64
+         * emulator (onnxruntime-android ships all ABIs; restricting to
+         * these two keeps the others out of the APK). */
+        ndk {
+            abiFilters += "arm64-v8a"
+            abiFilters += "x86_64"
+        }
     }
 
     buildTypes {
@@ -86,6 +94,12 @@ flutter {
 
 dependencies {
     implementation("com.github.felHR85:UsbSerial:6.1.0")
+
+    // Voice Assistant: Silero VAD inference (model + state machine live in
+    // this app's assets / SileroVad.kt). 1.17.3 is the newest release that
+    // still declares minSdk 21 (the app keeps supporting API 21); 1.18+
+    // require 24.
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.17.3")
 
     // FileProvider (share the downloaded APK with the package installer)
     implementation("androidx.core:core:1.13.1")
