@@ -88,6 +88,18 @@ android {
             isShrinkResources = false
         }
     }
+
+    /* Every previous release shipped native libs compressed inside the APK
+     * (extractNativeLibs=true). With the minSdk 23 / record_android 1.3.3
+     * bump, AGP's default flipped to storing them uncompressed and the
+     * release APK doubled (43 MB -> 98 MB: libonnxruntime alone went from
+     * ~6 MB to ~17 MB per ABI). Pin legacy packaging to keep the APK small;
+     * the cost is that libs are extracted on install, as before. */
+    packagingOptions {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
 }
 
 flutter {
