@@ -2659,7 +2659,7 @@ class _VaSettingsPageState extends State<VaSettingsPage> {
                 onEditingComplete: _save,
               ),
 
-              const SizedBox(height: 24),
+              const SizedBox(height: 10),
               _sectionLabel(l10n.vaVad),
               SwitchListTile(
                 value: settings.vadEnabled,
@@ -2672,15 +2672,11 @@ class _VaSettingsPageState extends State<VaSettingsPage> {
                     fontFamily: 'Droid Sans Fallback',
                   ),
                 ),
-                subtitle: Text(
-                  l10n.vaVadEnable,
-                  style: const TextStyle(color: _kLabel, fontSize: 13),
-                ),
                 activeColor: _cyan,
                 secondary: const Icon(Icons.graphic_eq, color: _cyan),
               ),
 
-              const SizedBox(height: 24),
+              const SizedBox(height: 10),
               _sectionLabel(l10n.vaAecSection),
               SwitchListTile(
                 value: settings.aecEnabled,
@@ -2693,15 +2689,11 @@ class _VaSettingsPageState extends State<VaSettingsPage> {
                     fontFamily: 'Droid Sans Fallback',
                   ),
                 ),
-                subtitle: Text(
-                  l10n.vaAecEnable,
-                  style: const TextStyle(color: _kLabel, fontSize: 13),
-                ),
                 activeColor: _cyan,
                 secondary: const Icon(Icons.surround_sound, color: _cyan),
               ),
 
-              const SizedBox(height: 24),
+              const SizedBox(height: 10),
               _sectionLabel(l10n.vaConnection),
               const SizedBox(height: 8),
               // Connection status: green only while the link is up AND the

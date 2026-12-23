@@ -1238,23 +1238,11 @@ abstract class AppLocalizations {
   /// **'Voice Activity Detection'**
   String get vaVad;
 
-  /// No description provided for @vaVadEnable.
-  ///
-  /// In en, this message translates to:
-  /// **'F mode only: send speech segments only (choppy uplink)'**
-  String get vaVadEnable;
-
   /// No description provided for @vaAecSection.
   ///
   /// In en, this message translates to:
   /// **'Echo cancellation'**
   String get vaAecSection;
-
-  /// No description provided for @vaAecEnable.
-  ///
-  /// In en, this message translates to:
-  /// **'Captures via VOICE_COMMUNICATION with platform AEC/noise suppression; off falls back to the plain mic (raw capture)'**
-  String get vaAecEnable;
 
   /// No description provided for @vaConnection.
   ///

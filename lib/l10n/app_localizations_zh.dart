@@ -647,14 +647,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get vaVad => '语音活动检测';
 
   @override
-  String get vaVadEnable => '仅限 F 模式：只发送语音片段（上行断续）';
-
-  @override
   String get vaAecSection => '回声消除';
-
-  @override
-  String get vaAecEnable =>
-      '开启时使用 VOICE_COMMUNICATION 采集并启用平台 AEC/降噪；关闭时回退普通麦克风（原始采集）';
 
   @override
   String get vaConnection => '连接';
