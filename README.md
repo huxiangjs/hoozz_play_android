@@ -46,10 +46,13 @@ flutter build apk
 
 ## Test
 
+Minimum supported Android version: 6.0 (minSdk 23, raised from 21 for the
+Voice Assistant's platform-AEC capture path).
+
 Tested version of Android:
-* Android 4.4.4 (Versions 4.0.0 and later will no longer support)
-* Android 5.1
 * Android 6.0
 * Android 7.1.2
+* Android 9
 * Android 12
 * Android 13
+* Android 15

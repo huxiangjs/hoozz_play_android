@@ -46,10 +46,12 @@ flutter build apk
 
 ## 测试
 
+最低支持 Android 版本：6.0（minSdk 23，从 21 上调，服务于语音助手的平台回声消除采集路径）。
+
 已测试的 Android 版本：
-* Android 4.4.4（4.0.0 及更早版本不再支持）
-* Android 5.1
 * Android 6.0
 * Android 7.1.2
+* Android 9
 * Android 12
 * Android 13
+* Android 15
