@@ -74,14 +74,20 @@ dependencies:
   archive: ^4.7.1
 
   # Voice Assistant page: live mic amplitude driving the HUD visualization.
-  # record_android is pinned to the last release with minSdk 21 (1.2.2+
-  # need 23) so the app keeps supporting Android 4.4.4 (API 21).
+  # record_android is pinned to 1.3.3 (the last 1.3.x): it wires the
+  # AndroidAudioSource config through to AudioRecord (1.3.0+) and reads the
+  # echoCancel/noiseSuppress/autoGain flags from RecordConfig, which the
+  # VA page enables for platform AEC/NS/AGC. Requires minSdk 23 (Android 6);
+  # 1.2.2+ dropped minSdk 21 (the old comment claiming "Android 4.4.4
+  # support" was wrong — 4.4.4 is API 19; API 21 is Android 5.0).
+  # 1.4.x needs Flutter 3.24+/Dart 3.5 and 2.x needs Flutter 3.44+, both
+  # above the pinned toolchain (Flutter 3.32.7 / Dart 3.8).
   # The platform interface is pinned to 1.2.0: record_linux <1.0.0 (which
   # record 5.x depends on) does not implement the startStream() signature
   # that became abstract in interface 1.3.0, and the newer record_web /
   # record_windows releases force the interface back up.
   record: 5.1.0
-  record_android: 1.2.1
+  record_android: 1.3.3
   record_platform_interface: 1.2.0
   record_web: 1.1.9
 

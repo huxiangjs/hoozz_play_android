@@ -56,7 +56,9 @@ android {
         applicationId = "com.example.hoozz_play"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
+        // minSdk 23 (Android 6): required by record_android 1.2.2+ (VA page
+        // AEC wiring); Flutter's default is 21. Drops Android 5.x only.
+        minSdk = 23
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName

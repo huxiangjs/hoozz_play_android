@@ -657,6 +657,13 @@ class AppLocalizationsEn extends AppLocalizations {
       'F mode only: send speech segments only (choppy uplink)';
 
   @override
+  String get vaAecSection => 'Echo cancellation';
+
+  @override
+  String get vaAecEnable =>
+      'Captures via VOICE_COMMUNICATION with platform AEC/noise suppression; off falls back to the plain mic (raw capture)';
+
+  @override
   String get vaConnection => 'Connection';
 
   @override

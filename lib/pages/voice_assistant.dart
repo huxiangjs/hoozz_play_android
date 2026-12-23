@@ -40,12 +40,14 @@ class VaSettings extends ChangeNotifier {
     this.port = 8888,
     this.key = '',
     this.vadEnabled = false,
+    this.aecEnabled = true,
   });
 
   static const String _hostKey = 'va_server_host';
   static const String _portKey = 'va_server_port';
   static const String _keyKey = 'va_server_key';
   static const String _vadKey = 'va_vad_enabled';
+  static const String _aecKey = 'va_aec_enabled';
 
   /// The AES key length in bytes (== the number of key characters).
   static const int keyLength = 16;
@@ -57,6 +59,13 @@ class VaSettings extends ChangeNotifier {
   /// When enabled the uplink carries speech segments only (VAD type);
   /// when disabled it carries the raw 16 kHz mic stream.
   bool vadEnabled;
+
+  /// When enabled the mic captures via the platform voice-communication
+  /// pre-processor (VOICE_COMMUNICATION source + AEC/NS/AGC effects);
+  /// when disabled it falls back to the plain mic source (raw capture).
+  /// The native capture config is fixed at stream start, so toggling this
+  /// restarts the mic session (see _restartMicForAec).
+  bool aecEnabled;
 
   /// A server is reachable in principle once the host is set (an empty
   /// key is fine — it means the all-zero default).
@@ -77,6 +86,7 @@ class VaSettings extends ChangeNotifier {
       port: prefs.getInt(_portKey) ?? 8888,
       key: prefs.getString(_keyKey) ?? '',
       vadEnabled: prefs.getBool(_vadKey) ?? false,
+      aecEnabled: prefs.getBool(_aecKey) ?? true,
     );
   }
 
@@ -86,6 +96,7 @@ class VaSettings extends ChangeNotifier {
     await prefs.setInt(_portKey, port);
     await prefs.setString(_keyKey, key);
     await prefs.setBool(_vadKey, vadEnabled);
+    await prefs.setBool(_aecKey, aecEnabled);
   }
 
   /// Notifies listeners that the settings changed. A public wrapper
@@ -670,6 +681,7 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
   StreamSubscription<Uint8List>? _streamSub;
   bool _micOpen = false; // stream open and data flowing
   bool _starting = false; // permission / stream bring-up in flight
+  bool _micAec = true; // AEC value the current mic session was opened with
 
   static const int _warmupChunks = 3; // per fresh mic stream (see _warmup)
   // Count of fresh-stream chunks still to drop: their buffers carry a
@@ -1023,6 +1035,11 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
           .onAmplitudeChanged(const Duration(milliseconds: 50))
           .listen((amplitude) {
         final db = amplitude.current;
+        // Gated digital-zero chunks report -Infinity dB. Let one through
+        // and the floor math degenerates (NaN clamps to 1.0 = full-scale
+        // "voice" -> constant ripples while idle). Zeros carry no level
+        // info: drop them.
+        if (!db.isFinite) return;
         _ampCount++;
         _dbWindow.add(db);
         if (_dbWindow.length > _windowSize) {
@@ -1035,7 +1052,9 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
         _calibrating = false;
         // Noise floor = minimum of the last ~2s (syllable gaps expose it).
         // The session runs continuously, so the rolling minimum always
-        // stays fresh — no re-calibration after the initial 2s.
+        // stays fresh — no re-calibration after the initial 2s. Gated
+        // digital-zero chunks (-Infinity dB) are filtered out above, so
+        // the window only ever holds finite levels.
         double floor = db;
         for (final v in _dbWindow) {
           if (v < floor) floor = v;
@@ -1045,13 +1064,30 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
         final v = (excess / _voiceRangeDb).clamp(0.0, 1.0);
         _rawLevel = v < 0.05 ? 0 : v;
       });
+      // AEC on (default): capture via the platform voice-communication
+      // pre-processor — the VOICE_COMMUNICATION source + AEC/NS/AGC effects
+      // remove the speaker echo from the capture (the playback reference is
+      // taken internally by the system), so the --echo loopback does not
+      // self-oscillate through the speaker. Effect availability is
+      // device-dependent; record_android logs when a requested effect is
+      // unavailable. AEC off: plain mic source, no platform processing.
+      final bool aec = _vaSettings?.aecEnabled ?? true;
+      _micAec = aec;
       final audioStream = await recorder.startStream(
-        const RecordConfig(
+        RecordConfig(
           encoder: AudioEncoder.pcm16bits,
           sampleRate: 16000,
           numChannels: 1,
-          androidConfig:
-              AndroidRecordConfig(audioSource: AndroidAudioSource.mic),
+          echoCancel: aec,
+          noiseSuppress: aec,
+          autoGain: aec,
+          androidConfig: aec
+              ? const AndroidRecordConfig(
+                  audioSource: AndroidAudioSource.voiceCommunication,
+                )
+              : const AndroidRecordConfig(
+                  audioSource: AndroidAudioSource.mic,
+                ),
         ),
       );
       if (!mounted) {
@@ -1115,6 +1151,15 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
     unawaited(_syncBackgroundIndicator());
   }
 
+  // Restarts the mic session after an AEC toggle: the native capture
+  // config (source + effects) is fixed at startStream, so the session has
+  // to be torn down and reopened for the change to take effect.
+  Future<void> _restartMicForAec() async {
+    await _closeMic();
+    if (!mounted) return;
+    await _initMic();
+  }
+
   /// Error feedback (permission denied, stream failure, ...). The HUD has
   /// no dedicated status line, so a snackbar carries these messages.
   void _showError(String message) {
@@ -1140,6 +1185,12 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
     if (!mounted) return;
     _vaSettings = settings;
     _lastVadEnabled = settings.vadEnabled;
+    // The mic session may already be up (it opens in parallel with the
+    // settings load) and used the default AEC=true: reopen it if the saved
+    // value differs.
+    if (_micOpen && settings.aecEnabled != _micAec) {
+      unawaited(_restartMicForAec());
+    }
     settings.addListener(_onVaSettingsChanged);
     final VaLink link = VaLink(settings, onAudio: _playAudio);
     _link = link;
@@ -1153,6 +1204,12 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
     setState(() {});
     final VaSettings? settings = _vaSettings;
     if (settings != null) {
+      // AEC toggle: the native capture config (source + effects) is fixed
+      // at startStream, so restart the mic session for the change to take
+      // effect. A closed session picks the new value up on its next start.
+      if (_micOpen && settings.aecEnabled != _micAec) {
+        unawaited(_restartMicForAec());
+      }
       // VAD turned off: release the ONNX session (it re-inits lazily if
       // the user switches it back on; that also clears _vadFailed).
       if (!settings.vadEnabled) {
@@ -2504,6 +2561,16 @@ class _VaSettingsPageState extends State<VaSettingsPage> {
     setState(() {});
   }
 
+  void _onAecChanged(bool value) {
+    widget.settings
+      ..aecEnabled = value
+      ..commit()
+      ..save();
+    // Same controlled-widget reason as _onVadChanged; the VA page listener
+    // restarts the mic session so the native config follows the toggle.
+    setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context)!;
@@ -2600,6 +2667,27 @@ class _VaSettingsPageState extends State<VaSettingsPage> {
                 ),
                 activeColor: _cyan,
                 secondary: const Icon(Icons.graphic_eq, color: _cyan),
+              ),
+
+              const SizedBox(height: 24),
+              _sectionLabel(l10n.vaAecSection),
+              SwitchListTile(
+                value: settings.aecEnabled,
+                onChanged: _onAecChanged,
+                title: const Text(
+                  'AEC',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontFamily: 'Droid Sans Fallback',
+                  ),
+                ),
+                subtitle: Text(
+                  l10n.vaAecEnable,
+                  style: const TextStyle(color: _kLabel, fontSize: 13),
+                ),
+                activeColor: _cyan,
+                secondary: const Icon(Icons.surround_sound, color: _cyan),
               ),
 
               const SizedBox(height: 24),
