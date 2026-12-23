@@ -665,6 +665,7 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
   double _prevT = 0;
   double _lastSpawn = -1;
   double _rawLevel = 0; // latest mic level 0..1 from the recorder
+  double _playRaw = 0; // latest downlink chunk level 0..1 (decays between chunks)
   double _smooth = 0; // attack/release smoothed level driving the visuals
   final List<_Ripple> _ripples = [];
 
@@ -1432,6 +1433,12 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
   // the streaming AudioTrack. The native write blocks until the buffer
   // has room, which back-pressures the link's receive loop.
   Future<void> _playAudio(Uint8List pcm) async {
+    // Downlink chunks feed the visuals too: the rings/line react to played
+    // audio just like to the mic, so an --echo loopback (or any server
+    // audio) radiates ripples even while the mic stays quiet.
+    _playRaw = _chunkLevel(pcm);
+    _waveT.add(_now);
+    _waveA.add(_playRaw);
     if (!_playerReady) {
       if (_playerFailed) return; // see the _playerFailed comment
       try {
@@ -1503,26 +1510,30 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
       }
     }
 
-    // The mic runs continuously, but the visuals only react while armed
-    // (core pressed in M mode, or the switch on in F mode).
-    final target = _armed ? _rawLevel : 0;
+    // The mic runs continuously, but the mic visuals only react while armed
+    // (core pressed in M mode, or the switch on in F mode). The downlink
+    // level is NOT armed-gated: played audio radiates whenever it arrives.
+    // The two are mixed (max) so input and output drive one contour.
+    _playRaw *= math.exp(-dt / 0.25); // decay between chunks
+    final target = math.max(_armed ? _rawLevel : 0, _playRaw);
     // Fast attack, slow release so the contour follows the voice.
     final rate = target > _smooth ? 0.55 : 0.12;
     _smooth += (target - _smooth) * rate;
 
-    // Rings radiate while the voice stays above the gate, and the emission
-    // rate follows the level: a soft murmur pushes out one ring every
-    // ~0.18 s, a loud sustained voice one every ~0.09 s — the louder you
-    // speak, the denser the wavefront (matching the core, which grows with
-    // the level). The cap keeps the HUD from flooding. The gate is the
-    // lowest level the mic reports at all (6 dB voice gate + 0.05 x the 25
-    // dB scale ≈ 7.2 dB above the noise floor), so even soft syllables
-    // trigger rings.
+    // Rings radiate while the voice (mic, armed only) or the played audio
+    // stays above the gate, and the emission rate follows the level: a soft
+    // murmur pushes out one ring every ~0.18 s, a loud sustained voice one
+    // every ~0.09 s — the louder you speak, the denser the wavefront
+    // (matching the core, which grows with the level). The cap keeps the HUD
+    // from flooding. The mic gate is the lowest level the mic reports at all
+    // (6 dB voice gate + 0.05 x the 25 dB scale ≈ 7.2 dB above the noise
+    // floor), so even soft syllables trigger rings.
     const spawnThreshold = 0.05;
     const maxRipples = 12;
     final minGap = 0.18 - 0.09 * _smooth;
-    if (_armed &&
-        _rawLevel >= spawnThreshold &&
+    final bool spawn = (_armed && _rawLevel >= spawnThreshold) ||
+        _playRaw >= spawnThreshold;
+    if (spawn &&
         _ripples.length < maxRipples &&
         t - _lastSpawn >= minGap) {
       _ripples.add(_Ripple(strength: _smooth));
