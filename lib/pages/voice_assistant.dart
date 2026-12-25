@@ -1433,6 +1433,15 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
   // The chunk's RMS as a 0..1 level for the input wave line: speech sits
   // mid-scale, room noise stays a small wiggle above the baseline.
   double _chunkLevel(Uint8List pcm16le) {
+    if (pcm16le.isEmpty) return 0;
+    return (_pcmRms(pcm16le) / 1500).clamp(0.0, 1.0);
+  }
+
+  // RMS of a mono 16-bit LE frame in counts (0..32768), not the clamped wave
+  // level. Used for the input-wave HUD level; the VAD energy gate lives
+  // natively in SileroVad.isSpeech (it must run inference on every frame to
+  // keep the native state machine in lockstep — see there).
+  static int _pcmRms(Uint8List pcm16le) {
     var sum = 0;
     var n = 0;
     for (var i = 0; i + 1 < pcm16le.length; i += 2) {
@@ -1442,7 +1451,7 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
       n++;
     }
     if (n == 0) return 0;
-    return (math.sqrt(sum / n) / 1500).clamp(0.0, 1.0);
+    return math.sqrt(sum / n).round();
   }
 
   /// Resamples mono 16-bit LE PCM from [rate] Hz down/up to 16 kHz with
@@ -1565,7 +1574,14 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
         // The smoothed per-frame decision is the segment state: a true
         // frame while no file is open is the onset (open the segment's
         // file), a false frame while one is open is the offset (close it
-        // once its bytes are out).
+        // once its bytes are out). The energy gate (frames below ~100 RMS
+        // counts forced to silence, so dither-click latches cannot sustain
+        // a segment) lives natively in SileroVad.isSpeech, which runs
+        // inference on EVERY frame to keep its LSTM state and 50/300 ms
+        // smoother in lockstep with this loop. Gating here instead would
+        // freeze the native smoother, whose hysteresis then fires on the
+        // first quiet frame after speech — the 1-2 KB fragment regression
+        // verified on-device 2026-12-26.
         final bool speech = await _native.vadProcess(frame);
         if (speech) {
           if (!_recording) {

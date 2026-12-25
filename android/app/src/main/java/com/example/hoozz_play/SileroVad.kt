@@ -44,6 +44,10 @@ class SileroVad(context: Context) : Closeable {
         const val FRAME_SIZE = 512 // samples
         const val FRAME_BYTES = FRAME_SIZE * 2
         const val THRESHOLD = 0.5f // Mode.NORMAL
+        // Energy gate (RMS in counts of 32768): a frame below this is forced
+        // to silence. Measured on-device 2026-12-25/26: gated/dither silence
+        // ~0-5, room noise ~40-60, speech >= several hundred.
+        const val MIN_RMS = 100f
         const val SPEECH_MS = 50
         const val SILENCE_MS = 300
         const val MODEL_FILE = "silero_vad.onnx"
@@ -86,6 +90,17 @@ class SileroVad(context: Context) : Closeable {
     /**
      * Feeds one 1024-byte (512-sample) 16-bit LE mono PCM frame and returns
      * the smoothed speech decision.
+     *
+     * Inference runs on EVERY frame so the LSTM state (h/c) and the smoother
+     * below stay in lockstep with the frame stream. The energy gate only
+     * overrides the per-frame decision: a frame whose RMS stays below
+     * [MIN_RMS] is forced to silence, which keeps dither clicks (and the
+     * latch they induce) from sustaining a segment — the smoother sees
+     * silence, so its 300 ms release closes any latched run. Skipping
+     * inference on gated frames instead (an earlier Dart-side gate) froze
+     * the smoother's speech counter, whose hysteresis then fired on the
+     * first non-gated frame afterwards (verified on-device 2026-12-26:
+     * 1-2 KB quiet fragments auto-generated in the pauses after speech).
      */
     fun isSpeech(pcm16le: ByteArray): Boolean {
         if (pcm16le.size != FRAME_BYTES) {
@@ -98,7 +113,19 @@ class SileroVad(context: Context) : Closeable {
             ((pcm16le[2 * i].toInt() and 0xFF) or
                 (pcm16le[2 * i + 1].toInt() shl 8)) / 32767.0f
         }
-        return isContinuousSpeech(predict(audio))
+        val isSpeechRaw = predict(audio)
+        val isSpeech = if (rmsCounts(audio) < MIN_RMS) false else isSpeechRaw
+        return isContinuousSpeech(isSpeech)
+    }
+
+    /** RMS of one frame in counts of 32768 (the scale [MIN_RMS] is measured in). */
+    private fun rmsCounts(audio: FloatArray): Float {
+        var sum = 0.0
+        for (v in audio) {
+            val s = v * 32767.0
+            sum += s * s
+        }
+        return Math.sqrt(sum / audio.size).toFloat()
     }
 
     /** Smooths the per-frame decision (reference isContinuousSpeech()). */
