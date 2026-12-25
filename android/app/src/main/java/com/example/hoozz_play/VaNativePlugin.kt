@@ -21,10 +21,10 @@ import java.util.concurrent.TimeUnit
  *  vadProcess feeds one 1024-byte 16 kHz mono frame and returns the
  *  smoothed speech decision.
  *
- *  Player — a streaming AudioTrack (16 kHz mono 16-bit) for playing back
- *  audio the PC sends over the encrypted link. playerInit starts it,
- *  playerWrite feeds PCM chunks (blocking until the buffer has room),
- *  playerStop/playerRelease tear it down.
+ *  Player — a streaming AudioTrack (mono 16-bit) for playing back
+ *  audio the PC sends over the encrypted link. playerInit starts it at
+ *  the negotiated sample rate (playerWrite feeds PCM chunks, blocking
+ *  until the buffer has room), playerStop/playerRelease tear it down.
  *
  * All work runs on one single-thread executor: VAD frames keep their
  * order, and a blocking playerWrite cannot starve the Dart UI thread.
@@ -36,6 +36,8 @@ class VaNativePlugin(private val context: Context) :
         const val CHANNEL_NAME = "hoozz.va_native"
         private const val TAG = "VaNativePlugin"
 
+        // Default playback rate; playerInit overrides it with the rate
+        // negotiated with the app/server.
         private const val PLAYER_SAMPLE_RATE = 16000
         private const val PLAYER_BUFFER_MS = 100
 
@@ -91,41 +93,55 @@ class VaNativePlugin(private val context: Context) :
             }
 
             // ------------------------------ player
-            "playerInit" -> executor.submit {
-                try {
-                    if (track == null) {
-                        val minBuf = AudioTrack.getMinBufferSize(
-                            PLAYER_SAMPLE_RATE,
-                            AudioFormat.CHANNEL_OUT_MONO,
-                            AudioFormat.ENCODING_PCM_16BIT
-                        )
-                        val bufBytes = maxOf(
-                            minBuf,
-                            PLAYER_SAMPLE_RATE * 2 * PLAYER_BUFFER_MS / 1000
-                        )
-                        // The (attributes, format, ...) constructor is the
-                        // API 21+ one; the Builder form needs API 26.
-                        @Suppress("DEPRECATION")
-                        track = AudioTrack(
-                            AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_MEDIA)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                                .build(),
-                            AudioFormat.Builder()
-                                .setSampleRate(PLAYER_SAMPLE_RATE)
-                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                                .build(),
-                            bufBytes,
-                            AudioTrack.MODE_STREAM,
-                            0
-                        ).apply { play() }
-                        Log.d(TAG, "player ready (buffer ${bufBytes} B)")
+            "playerInit" -> {
+                // The Dart side passes the negotiated sample rate (Hz);
+                // fall back to the default when absent.
+                val rate = (call.arguments as? Number)?.toInt()
+                    ?: PLAYER_SAMPLE_RATE
+                executor.submit {
+                    try {
+                        if (track == null) {
+                            val minBuf = AudioTrack.getMinBufferSize(
+                                rate,
+                                AudioFormat.CHANNEL_OUT_MONO,
+                                AudioFormat.ENCODING_PCM_16BIT
+                            )
+                            val minBytes = maxOf(
+                                minBuf,
+                                rate * 2 * PLAYER_BUFFER_MS / 1000
+                            )
+                            // AudioTrack rejects a buffer that isn't a whole
+                            // number of frames: at 11025 Hz mono s16 the
+                            // 100 ms figure above is 2205 B (odd) and the
+                            // constructor throws "Invalid audio buffer
+                            // size." (the other offered rates happen to give
+                            // even buffers). Round up to a multiple of 4
+                            // bytes — whole frames for mono/stereo 16-bit.
+                            val bufBytes = (minBytes + 3) / 4 * 4
+                            // The (attributes, format, ...) constructor is the
+                            // API 21+ one; the Builder form needs API 26.
+                            @Suppress("DEPRECATION")
+                            track = AudioTrack(
+                                AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                    .build(),
+                                AudioFormat.Builder()
+                                    .setSampleRate(rate)
+                                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                    .build(),
+                                bufBytes,
+                                AudioTrack.MODE_STREAM,
+                                0
+                            ).apply { play() }
+                            Log.d(TAG, "player ready (rate $rate, buffer ${bufBytes} B)")
+                        }
+                        result.success(true)
+                    } catch (e: Exception) {
+                        Log.e(TAG, "playerInit failed", e)
+                        result.error("PlayerInitFailed", e.message, null)
                     }
-                    result.success(true)
-                } catch (e: Exception) {
-                    Log.e(TAG, "playerInit failed", e)
-                    result.error("PlayerInitFailed", e.message, null)
                 }
             }
 

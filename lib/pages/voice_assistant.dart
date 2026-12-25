@@ -41,6 +41,7 @@ class VaSettings extends ChangeNotifier {
     this.key = '',
     this.vadEnabled = false,
     this.aecEnabled = true,
+    this.sampleRate = 16000,
   });
 
   static const String _hostKey = 'va_server_host';
@@ -48,6 +49,17 @@ class VaSettings extends ChangeNotifier {
   static const String _keyKey = 'va_server_key';
   static const String _vadKey = 'va_vad_enabled';
   static const String _aecKey = 'va_aec_enabled';
+  static const String _rateKey = 'va_sample_rate';
+
+  /// The sample rates the UI offers (and the server accepts). Both sides
+  /// negotiate one of these via the RATE command.
+  static const List<int> rateOptions = <int>[
+    8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000,
+  ];
+
+  /// The default capture/playback rate (what every release before the
+  /// rate setting used).
+  static const int defaultRate = 16000;
 
   /// The AES key length in bytes (== the number of key characters).
   static const int keyLength = 16;
@@ -57,15 +69,22 @@ class VaSettings extends ChangeNotifier {
   String key;
 
   /// When enabled the uplink carries speech segments only (VAD type);
-  /// when disabled it carries the raw 16 kHz mic stream.
+  /// when disabled it carries the raw mic stream (at the sample rate).
   bool vadEnabled;
 
   /// When enabled the mic captures via the platform voice-communication
   /// pre-processor (VOICE_COMMUNICATION source + AEC/NS/AGC effects);
   /// when disabled it falls back to the plain mic source (raw capture).
   /// The native capture config is fixed at stream start, so toggling this
-  /// restarts the mic session (see _restartMicForAec).
+  /// restarts the mic session (see _restartMicSession).
   bool aecEnabled;
+
+  /// Capture/playback sample rate in Hz (one of [rateOptions]). Negotiated
+  /// with the server via the RATE command once the key check passes; the
+  /// mic, the player and the server's WAV recording all use it. The native
+  /// capture config is fixed at stream start, so changing this restarts the
+  /// mic session and re-inits the player.
+  int sampleRate;
 
   /// A server is reachable in principle once the host is set (an empty
   /// key is fine — it means the all-zero default).
@@ -81,12 +100,16 @@ class VaSettings extends ChangeNotifier {
 
   static Future<VaSettings> load() async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final int? savedRate = prefs.getInt(_rateKey);
     return VaSettings(
       host: prefs.getString(_hostKey) ?? '',
       port: prefs.getInt(_portKey) ?? 8888,
       key: prefs.getString(_keyKey) ?? '',
       vadEnabled: prefs.getBool(_vadKey) ?? false,
       aecEnabled: prefs.getBool(_aecKey) ?? true,
+      // Fall back to the default for a missing or out-of-range stored rate
+      // (keeps the settings dropdown's value always among its items).
+      sampleRate: rateOptions.contains(savedRate) ? savedRate! : defaultRate,
     );
   }
 
@@ -97,6 +120,7 @@ class VaSettings extends ChangeNotifier {
     await prefs.setString(_keyKey, key);
     await prefs.setBool(_vadKey, vadEnabled);
     await prefs.setBool(_aecKey, aecEnabled);
+    await prefs.setInt(_rateKey, sampleRate);
   }
 
   /// Notifies listeners that the settings changed. A public wrapper
@@ -137,13 +161,20 @@ abstract final class VaCmd {
   /// Discard everything sent after BEGIN: the server stops and deletes the
   /// file (no END is sent after DROP).
   static const int drop = 0x03;
+
+  /// Sample-rate negotiation: the payload (4 bytes, big endian, right
+  /// after the type byte) carries the rate in Hz. Sent once the key check
+  /// passes, so both sides capture/record/play at the same rate. The
+  /// server applies it to the next recording (an open WAV keeps its rate).
+  static const int rate = 0x04;
 }
 
 ///
 /// Data types (DATA frames, direction-agnostic).
 ///
 abstract final class VaDataType {
-  /// 16 kHz mono 16-bit LE PCM (up: mic audio; down: audio to play).
+  /// Mono 16-bit LE PCM at the negotiated sample rate (up: mic audio;
+  /// down: audio to play). The rate is set by the RATE command.
   static const int pcm = 0x01;
 
   /// UTF-8 text (reserved — not used yet).
@@ -287,15 +318,27 @@ class VaLink extends ChangeNotifier {
 
   // --------------------------------------------------------------- sending
 
-  /// Sends a CMD frame ([type] one of [VaCmd]). Returns false when not
-  /// connected (the caller simply drops it).
-  Future<bool> sendCmd(int type) async {
+  /// Sends a CMD frame ([type] one of [VaCmd]). An optional [payload] is
+  /// placed right after the type byte (only [VaCmd.rate] uses one). Returns
+  /// false when not connected (the caller simply drops it).
+  Future<bool> sendCmd(int type, {Uint8List? payload}) async {
     final TcpCrypto? crypto = _crypto;
     if (crypto == null || !crypto.isOpen) return false;
     final Uint8List packet = Uint8List(packetSize);
     packet.setRange(0, 4, VaHeader.cmd);
     packet[4] = type;
+    if (payload != null) {
+      packet.setRange(5, 5 + payload.length, payload);
+    }
     return crypto.sendFrame(packet);
+  }
+
+  /// Sends the RATE command carrying [sampleRate] (Hz, 4 bytes big endian)
+  /// so the peer records/plays at the same rate.
+  Future<bool> sendRate(int sampleRate) {
+    final Uint8List payload = Uint8List(4);
+    ByteData.sublistView(payload).setUint32(0, sampleRate, Endian.big);
+    return sendCmd(VaCmd.rate, payload: payload);
   }
 
   /// Sends one PCM payload (<= [pcmPayloadSize] bytes) as a DATA frame.
@@ -407,6 +450,12 @@ class VaLink extends ChangeNotifier {
       _keyChecking = false;
       _keyVerified = ok;
       notifyListeners();
+    }
+    if (ok) {
+      // The shared key is confirmed: negotiate the sample rate for this
+      // connection. The server stores it and applies it to the next
+      // recording (an open WAV keeps the rate it was opened with).
+      unawaited(sendRate(settings.sampleRate));
     }
   }
 
@@ -555,8 +604,8 @@ class VaLink extends ChangeNotifier {
 
 ///
 /// Dart side of the "hoozz.va_native" MethodChannel (VaNativePlugin.kt):
-/// Silero VAD inference and the 16 kHz PCM playback behind the Voice
-/// Assistant PC link.
+/// Silero VAD inference and the PCM playback behind the Voice Assistant
+/// PC link.
 ///
 class VaNative {
   static const MethodChannel _channel = MethodChannel('hoozz.va_native');
@@ -574,8 +623,9 @@ class VaNative {
     return result ?? false;
   }
 
-  /// Starts the streaming 16 kHz mono 16-bit player.
-  Future<void> playerInit() => _channel.invokeMethod('playerInit');
+  /// Starts the streaming mono 16-bit player at [sampleRate] Hz.
+  Future<void> playerInit(int sampleRate) =>
+      _channel.invokeMethod('playerInit', sampleRate);
 
   /// Feeds one PCM chunk (blocking on the native side until the audio
   /// buffer has room — this back-pressures the receive loop).
@@ -683,6 +733,7 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
   bool _micOpen = false; // stream open and data flowing
   bool _starting = false; // permission / stream bring-up in flight
   bool _micAec = true; // AEC value the current mic session was opened with
+  int _micRate = VaSettings.defaultRate; // sample rate the session was opened with
 
   static const int _warmupChunks = 3; // per fresh mic stream (see _warmup)
   // Count of fresh-stream chunks still to drop: their buffers carry a
@@ -711,6 +762,9 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
   // The VAD setting as last observed, so _onVaSettingsChanged can tell a
   // real toggle apart from other settings changes (host/port/key edits).
   bool? _lastVadEnabled;
+  // The sample rate as last observed, so _onVaSettingsChanged can tell a
+  // real rate change apart from other settings changes.
+  int _lastRate = VaSettings.defaultRate;
   // The M-mode press point (content coordinates): the trash icon appears a
   // fixed distance below it; sliding the finger onto the icon and releasing
   // there sends DROP instead of END (discarding the recording).
@@ -752,8 +806,8 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
   bool _vadInitInFlight = false;
   bool _vadFailed = false; // init error: no per-frame retry
 
-  // Downlink playback (16 kHz PCM from the PC): the AudioTrack starts
-  // lazily on the first received audio frame.
+  // Downlink playback (PCM from the PC at the negotiated sample rate):
+  // the AudioTrack starts lazily on the first received audio frame.
   bool _playerReady = false;
   // An init failure is session-fatal (a dead/blocked audio device):
   // without this flag every received chunk would retry playerInit — a
@@ -762,12 +816,22 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
   bool _playerFailed = false;
 
   // Uplink pipeline: the mic stream delivers chunks of arbitrary size;
-  // they are buffered in [_vadBuf] and fed to the VAD (when it applies) in
-  // its 1024-byte (512-sample) frames; approved bytes land in [_txBuf]
-  // and are re-chunked into the 1018-byte (509-sample) DATA payloads the
-  // link sends.
+  // they are buffered in [_vadBuf] (at the negotiated capture rate). For
+  // the VAD the same audio is resampled to 16 kHz into [_vadResBuf] (the
+  // Silero model only accepts 8k/16k, and always sees 16 kHz here); the
+  // drain feeds [_vadResBuf] to the VAD in its 1024-byte (512-sample,
+  // 32 ms) frames and gates the matching [_vadBuf] bytes — consumed in
+  // proportion so the two streams stay time-aligned. Approved bytes land
+  // in [_txBuf] and are re-chunked into the 1018-byte (509-sample) DATA
+  // payloads the link sends.
   final List<int> _vadBuf = [];
+  final List<int> _vadResBuf = []; // resampled 16 kHz copy of [_vadBuf]
   final List<int> _txBuf = [];
+  // Integer remainder for the proportional original-byte extraction: each
+  // 32 ms VAD frame covers rate*0.064 original bytes; we accumulate
+  // rate*8 per frame and take bytes = (rem + rate*8) ~/ 125, rem %= 125
+  // (exact, no floating-point drift).
+  int _origByteRem = 0;
   Future<void> _txChain = Future.value();
 
   // The two bottom HUD lines (both scroll right -> left at a steady pace):
@@ -1074,10 +1138,13 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
       // unavailable. AEC off: plain mic source, no platform processing.
       final bool aec = _vaSettings?.aecEnabled ?? true;
       _micAec = aec;
+      final int rate =
+          _vaSettings?.sampleRate ?? VaSettings.defaultRate;
+      _micRate = rate;
       final audioStream = await recorder.startStream(
         RecordConfig(
           encoder: AudioEncoder.pcm16bits,
-          sampleRate: 16000,
+          sampleRate: rate,
           numChannels: 1,
           echoCancel: aec,
           noiseSuppress: aec,
@@ -1152,10 +1219,10 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
     unawaited(_syncBackgroundIndicator());
   }
 
-  // Restarts the mic session after an AEC toggle: the native capture
-  // config (source + effects) is fixed at startStream, so the session has
-  // to be torn down and reopened for the change to take effect.
-  Future<void> _restartMicForAec() async {
+  // Restarts the mic session after an AEC or sample-rate change: the native
+  // capture config (source, effects, rate) is fixed at startStream, so the
+  // session has to be torn down and reopened for the change to take effect.
+  Future<void> _restartMicSession() async {
     await _closeMic();
     if (!mounted) return;
     await _initMic();
@@ -1186,11 +1253,14 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
     if (!mounted) return;
     _vaSettings = settings;
     _lastVadEnabled = settings.vadEnabled;
+    _lastRate = settings.sampleRate;
     // The mic session may already be up (it opens in parallel with the
-    // settings load) and used the default AEC=true: reopen it if the saved
-    // value differs.
-    if (_micOpen && settings.aecEnabled != _micAec) {
-      unawaited(_restartMicForAec());
+    // settings load) and used the default AEC=true / 16 kHz: reopen it if
+    // the saved values differ.
+    if (_micOpen &&
+        (settings.aecEnabled != _micAec ||
+            settings.sampleRate != _micRate)) {
+      unawaited(_restartMicSession());
     }
     settings.addListener(_onVaSettingsChanged);
     final VaLink link = VaLink(settings, onAudio: _playAudio);
@@ -1205,11 +1275,14 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
     setState(() {});
     final VaSettings? settings = _vaSettings;
     if (settings != null) {
-      // AEC toggle: the native capture config (source + effects) is fixed
-      // at startStream, so restart the mic session for the change to take
-      // effect. A closed session picks the new value up on its next start.
-      if (_micOpen && settings.aecEnabled != _micAec) {
-        unawaited(_restartMicForAec());
+      // AEC or sample-rate change: the native capture config (source,
+      // effects, rate) is fixed at startStream, so restart the mic session
+      // for the change to take effect. A closed session picks the new
+      // value up on its next start.
+      if (_micOpen &&
+          (settings.aecEnabled != _micAec ||
+              settings.sampleRate != _micRate)) {
+        unawaited(_restartMicSession());
       }
       // VAD turned off: release the ONNX session (it re-inits lazily if
       // the user switches it back on; that also clears _vadFailed).
@@ -1237,6 +1310,36 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
         }
         if (!settings.vadEnabled) {
           _beginRecording();
+        }
+      }
+      // Sample-rate change: the capture rate is fixed at startStream (the
+      // mic restart above) and the player at playerInit, so release the
+      // player — the next downlink chunk re-inits it at the new rate. The
+      // buffered mic bytes are at the old rate: drop them. RATE goes out
+      // before any new BEGIN so the server stores the new rate and applies
+      // it when it opens the next WAV; an open recording is finalized first
+      // so the server keeps that WAV at its original rate (a rate change
+      // mid-recording therefore lands on the next recording).
+      final int prevRate = _lastRate;
+      _lastRate = settings.sampleRate;
+      if (settings.sampleRate != prevRate) {
+        _vadBuf.clear();
+        _vadResBuf.clear();
+        _txBuf.clear();
+        _origByteRem = 0;
+        if (_playerReady) {
+          _playerReady = false;
+          unawaited(_native.playerRelease());
+        }
+        final VaLink? rateLink = _link;
+        if (rateLink != null && rateLink.isConnected) {
+          unawaited(rateLink.sendRate(settings.sampleRate));
+        }
+        if (_recording) {
+          _endRecording(drop: false);
+          if (_fullMode && !settings.vadEnabled) {
+            _beginRecording();
+          }
         }
       }
     }
@@ -1286,13 +1389,14 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
     );
   }
 
-  // The mic stream feeds the uplink: chunks are buffered and, while armed,
-  // pass through the VAD (F mode + the VAD setting on; M mode is always
-  // raw) as 1024-byte frames and are sent as 1018-byte DATA payloads.
-  // With VAD on, each speech segment is its own recording file (BEGIN on
-  // the smoothed onset, END on the offset); with VAD off, the armed time
-  // is one continuous file. [_txChain] serializes the drains so frames
-  // are processed (and VAD-fed) in order.
+  // The mic stream feeds the uplink: chunks are buffered at the capture
+  // rate and, while armed, pass through the VAD (F mode + the VAD setting
+  // on; M mode is always raw) and are sent as 1018-byte DATA payloads. For
+  // the VAD the same audio is resampled to 16 kHz (the model only accepts
+  // 8k/16k). With VAD on, each speech segment is its own recording file
+  // (BEGIN on the smoothed onset, END on the offset); with VAD off, the
+  // armed time is one continuous file. [_txChain] serializes the drains so
+  // frames are processed (and VAD-fed) in order.
   void _onAudioData(Uint8List data) {
     if (_warmup > 0) {
       _warmup--;
@@ -1303,7 +1407,16 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
     _waveT.add(_now);
     _waveA.add(_chunkLevel(data));
     if (!_armed) return; // disarmed: drop, so no stale burst on re-arm
+    // A rate change restarts the mic session (unawaited): chunks from the
+    // closing session still carry the OLD capture rate. Drop them while
+    // the setting differs from the rate the live session was opened with,
+    // so only the new session's data reaches the buffers (the rate-change
+    // handler clears them once more anyway).
+    if (_vaSettings?.sampleRate != _micRate) return;
     _vadBuf.addAll(data);
+    // Keep the resampled 16 kHz copy in sync with [_vadBuf] (a pass-through
+    // copy at 16 kHz). The VAD consumes this; the uplink consumes [_vadBuf].
+    _vadResBuf.addAll(_resampleTo16k(data, _micRate));
     // A drain error must not kill the chain (the next audio chunk would
     // never drain again) — log it and keep going.
     _txChain = _txChain.then((_) async {
@@ -1330,65 +1443,126 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
     return (math.sqrt(sum / n) / 1500).clamp(0.0, 1.0);
   }
 
+  /// Resamples mono 16-bit LE PCM from [rate] Hz down/up to 16 kHz with
+  /// linear interpolation — used only for the VAD path (the Silero model
+  /// accepts 8k/16k and always sees 16 kHz); the uplink keeps the original
+  /// rate. At 16 kHz (or for a too-short buffer) the input is returned
+  /// unchanged. Mild aliasing on downsampling is acceptable for VAD.
+  Uint8List _resampleTo16k(Uint8List pcm16le, int rate) {
+    if (rate == VaSettings.defaultRate || pcm16le.length < 4) {
+      return pcm16le;
+    }
+    final int inSamples = pcm16le.length >> 1;
+    final double step = rate / 16000.0; // input samples per output sample
+    final int outSamples = (inSamples / step).floor();
+    if (outSamples <= 0) return pcm16le;
+    final Uint8List out = Uint8List(outSamples * 2);
+    final ByteData src = ByteData.sublistView(pcm16le);
+    final ByteData dst = ByteData.sublistView(out);
+    double pos = 0;
+    for (int i = 0; i < outSamples; i++) {
+      final int i0 = pos.floor();
+      final double frac = pos - i0;
+      final int s0 = src.getInt16(i0 * 2, Endian.little);
+      final int i1 = i0 + 1 < inSamples ? i0 + 1 : i0;
+      final int s1 = src.getInt16(i1 * 2, Endian.little);
+      final int sample = (s0 + (s1 - s0) * frac).round();
+      dst.setInt16(i * 2, sample.clamp(-32768, 32767), Endian.little);
+      pos += step;
+    }
+    return out;
+  }
+
   Future<void> _drainTxBuf() async {
     // The VAD setting applies to F mode only (M mode is always raw).
     final bool useVad = _fullMode && (_vaSettings?.vadEnabled ?? false);
     // Set when a VAD segment ends mid-drain; the END is sent in step 3,
     // after the segment's bytes are flushed, so it lands on the wire last.
     var vadEndPending = false;
-    // 1) Feed the VAD in its 1024-byte (512-sample) frames and collect the
-    //    bytes to send into [_txBuf].
-    while (_vadBuf.length >= 1024) {
-      if (!_armed) {
-        // Disarmed mid-drain (released / F switched off): drop everything
-        // queued so nothing leaks past the END.
-        _vadBuf.clear();
-        _txBuf.clear();
-        return;
+    // 1) Feed the VAD and collect the bytes to send into [_txBuf].
+    //    Without VAD the mic bytes pass through raw. With VAD the
+    //    resampled 16 kHz copy ([_vadResBuf]) drives the decisions while
+    //    the original bytes ([_vadBuf], at the capture rate) are gated and
+    //    sent; the two are consumed in proportion so they stay time
+    //    aligned (one 32 ms frame covers rate*0.064 original bytes).
+    if (!useVad) {
+      // Raw pass-through: the resampled copy is not needed.
+      _vadResBuf.clear();
+      _origByteRem = 0;
+      while (_vadBuf.length >= 1024) {
+        if (!_armed) {
+          // Disarmed mid-drain (released / F switched off): drop everything
+          // queued so nothing leaks past the END.
+          _vadBuf.clear();
+          _txBuf.clear();
+          return;
+        }
+        _txBuf.addAll(_vadBuf.sublist(0, 1024));
+        _vadBuf.removeRange(0, 1024);
       }
-      final Uint8List frame =
-          Uint8List.fromList(_vadBuf.sublist(0, 1024));
-      _vadBuf.removeRange(0, 1024);
-      if (!useVad) {
-        _txBuf.addAll(frame);
-        continue;
-      }
-      if (!_vadReady && !_vadFailed) {
-        // Lazy init (the ONNX load takes a while); frames dropped while
-        // it runs are a 32 ms gap at the start of the first segment —
-        // acceptable.
-        if (!_vadInitInFlight) {
-          _vadInitInFlight = true;
-          try {
-            await _native.vadInit();
-            _vadReady = true;
-          } catch (e) {
-            // Don't retry on every frame: give up until the page is
-            // reopened (or the VAD is toggled off and back on).
-            _vadFailed = true;
-            if (mounted) {
-              _showError(AppLocalizations.of(context)!.vaVadError('$e'));
+    } else {
+      final int rate = _micRate; // capture rate of the buffered mic data
+      while (_vadResBuf.length >= 1024) {
+        if (!_armed) {
+          // Disarmed mid-drain (released / F switched off): drop everything
+          // queued so nothing leaks past the END.
+          _vadBuf.clear();
+          _vadResBuf.clear();
+          _txBuf.clear();
+          _origByteRem = 0;
+          return;
+        }
+        // Original bytes this 32 ms frame covers — exact integer math:
+        // rate*8/125 per frame, the remainder carried to the next frame.
+        final int pending = _origByteRem + rate * 8;
+        final int origBytes = pending ~/ 125;
+        if (_vadBuf.length < origBytes) {
+          break; // original data not buffered yet: wait for the next chunk
+        }
+        _origByteRem = pending % 125;
+        final Uint8List frame =
+            Uint8List.fromList(_vadResBuf.sublist(0, 1024));
+        _vadResBuf.removeRange(0, 1024);
+        final Uint8List orig =
+            Uint8List.fromList(_vadBuf.sublist(0, origBytes));
+        _vadBuf.removeRange(0, origBytes);
+        if (!_vadReady && !_vadFailed) {
+          // Lazy init (the ONNX load takes a while); frames dropped while
+          // it runs are a 32 ms gap at the start of the first segment —
+          // acceptable.
+          if (!_vadInitInFlight) {
+            _vadInitInFlight = true;
+            try {
+              await _native.vadInit();
+              _vadReady = true;
+            } catch (e) {
+              // Don't retry on every frame: give up until the page is
+              // reopened (or the VAD is toggled off and back on).
+              _vadFailed = true;
+              if (mounted) {
+                _showError(AppLocalizations.of(context)!.vaVadError('$e'));
+              }
+            } finally {
+              _vadInitInFlight = false;
             }
-          } finally {
-            _vadInitInFlight = false;
           }
         }
-      }
-      if (!_vadReady) {
-        continue; // still initializing / failed: drop the frame
-      }
-      // The smoothed per-frame decision is the segment state: a true
-      // frame while no file is open is the onset (open the segment's
-      // file), a false frame while one is open is the offset (close it
-      // once its bytes are out).
-      final bool speech = await _native.vadProcess(frame);
-      if (speech) {
-        if (!_recording) {
-          _beginRecording(); // no-op while the link is down
+        if (!_vadReady) {
+          continue; // still initializing / failed: drop the frame
         }
-        _txBuf.addAll(frame);
-      } else if (_recording) {
-        vadEndPending = true;
+        // The smoothed per-frame decision is the segment state: a true
+        // frame while no file is open is the onset (open the segment's
+        // file), a false frame while one is open is the offset (close it
+        // once its bytes are out).
+        final bool speech = await _native.vadProcess(frame);
+        if (speech) {
+          if (!_recording) {
+            _beginRecording(); // no-op while the link is down
+          }
+          _txBuf.addAll(orig);
+        } else if (_recording) {
+          vadEndPending = true;
+        }
       }
     }
     // 2) Re-chunk into the 1018-byte (509-sample) DATA payloads the link
@@ -1429,9 +1603,10 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
     }
   }
 
-  // Downlink: the PC's AUDIO payloads (16 kHz mono 16-bit LE) are fed to
-  // the streaming AudioTrack. The native write blocks until the buffer
-  // has room, which back-pressures the link's receive loop.
+  // Downlink: the PC's AUDIO payloads (mono 16-bit LE at the negotiated
+  // sample rate) are fed to the streaming AudioTrack. The native write
+  // blocks until the buffer has room, which back-pressures the link's
+  // receive loop.
   Future<void> _playAudio(Uint8List pcm) async {
     // Downlink chunks feed the visuals too: the rings/line react to played
     // audio just like to the mic, so an --echo loopback (or any server
@@ -1442,7 +1617,8 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
     if (!_playerReady) {
       if (_playerFailed) return; // see the _playerFailed comment
       try {
-        await _native.playerInit();
+        await _native.playerInit(
+            _vaSettings?.sampleRate ?? VaSettings.defaultRate);
         _playerReady = true;
       } catch (e) {
         _playerFailed = true;
@@ -2582,6 +2758,17 @@ class _VaSettingsPageState extends State<VaSettingsPage> {
     setState(() {});
   }
 
+  void _onRateChanged(int value) {
+    widget.settings
+      ..sampleRate = value
+      ..commit()
+      ..save();
+    // Same controlled-widget reason as _onVadChanged; the VA page listener
+    // restarts the mic session, re-inits the player and re-sends RATE, so
+    // the new rate takes effect (an open recording lands on the next one).
+    setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) {
     final AppLocalizations l10n = AppLocalizations.of(context)!;
@@ -2691,6 +2878,52 @@ class _VaSettingsPageState extends State<VaSettingsPage> {
                 ),
                 activeColor: _cyan,
                 secondary: const Icon(Icons.surround_sound, color: _cyan),
+              ),
+
+              const SizedBox(height: 10),
+              _sectionLabel(l10n.vaSampleRate),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<int>(
+                value: settings.sampleRate,
+                decoration: const InputDecoration(
+                  filled: true,
+                  fillColor: _kFieldFill,
+                  contentPadding:
+                      EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.all(Radius.circular(10)),
+                    borderSide: BorderSide(color: _kFieldBorder),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.all(Radius.circular(10)),
+                    borderSide: BorderSide(color: _kFieldBorder),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.all(Radius.circular(10)),
+                    borderSide: BorderSide(color: _cyan),
+                  ),
+                ),
+                dropdownColor: _kFieldFill,
+                borderRadius: BorderRadius.circular(10),
+                icon: const Icon(Icons.arrow_drop_down,
+                    color: _kLabel, size: 28),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 16,
+                  fontFamily: 'Droid Sans Fallback',
+                ),
+                items: VaSettings.rateOptions
+                    .map((int r) => DropdownMenuItem<int>(
+                          value: r,
+                          child: Text(
+                            '$r Hz',
+                            style: const TextStyle(color: Colors.white),
+                          ),
+                        ))
+                    .toList(),
+                onChanged: (int? v) {
+                  if (v != null) _onRateChanged(v);
+                },
               ),
 
               const SizedBox(height: 10),

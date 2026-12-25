@@ -1244,6 +1244,12 @@ abstract class AppLocalizations {
   /// **'Echo cancellation'**
   String get vaAecSection;
 
+  /// No description provided for @vaSampleRate.
+  ///
+  /// In en, this message translates to:
+  /// **'Sample rate'**
+  String get vaSampleRate;
+
   /// No description provided for @vaConnection.
   ///
   /// In en, this message translates to:

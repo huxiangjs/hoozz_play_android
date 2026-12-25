@@ -474,6 +474,7 @@
   "vaKeyAscii": "ASCII only",
   "vaVad": "Voice Activity Detection",
   "vaAecSection": "Echo cancellation",
+  "vaSampleRate": "Sample rate",
   "vaConnection": "Connection",
   "vaNotConfigured": "Not configured",
   "vaConnecting": "Connecting...",

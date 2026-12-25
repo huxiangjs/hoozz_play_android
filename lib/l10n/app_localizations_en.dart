@@ -656,6 +656,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get vaAecSection => 'Echo cancellation';
 
   @override
+  String get vaSampleRate => 'Sample rate';
+
+  @override
   String get vaConnection => 'Connection';
 
   @override

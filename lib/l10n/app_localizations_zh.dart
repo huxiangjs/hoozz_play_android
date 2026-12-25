@@ -650,6 +650,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get vaAecSection => '回声消除';
 
   @override
+  String get vaSampleRate => '采样率';
+
+  @override
   String get vaConnection => '连接';
 
   @override

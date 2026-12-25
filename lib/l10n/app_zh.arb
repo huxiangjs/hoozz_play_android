@@ -223,6 +223,7 @@
   "vaKeyAscii": "仅限 ASCII",
   "vaVad": "语音活动检测",
   "vaAecSection": "回声消除",
+  "vaSampleRate": "采样率",
   "vaConnection": "连接",
   "vaNotConfigured": "未配置",
   "vaConnecting": "连接中...",
