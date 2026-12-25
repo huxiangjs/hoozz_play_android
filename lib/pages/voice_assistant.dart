@@ -829,8 +829,10 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
   final List<int> _txBuf = [];
   // Integer remainder for the proportional original-byte extraction: each
   // 32 ms VAD frame covers rate*0.064 original bytes; we accumulate
-  // rate*8 per frame and take bytes = (rem + rate*8) ~/ 125, rem %= 125
-  // (exact, no floating-point drift).
+  // rate*8 per frame, take an EVEN byte count (sample-alignment of the
+  // uplink stream — see _drainTxBuf) and carry whatever is left
+  // (rem = pending - bytes*125, bounded at 249; average consumption
+  // stays exactly rate*8/125, no floating-point drift).
   int _origByteRem = 0;
   Future<void> _txChain = Future.value();
 
@@ -1514,12 +1516,22 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
         }
         // Original bytes this 32 ms frame covers — exact integer math:
         // rate*8/125 per frame, the remainder carried to the next frame.
+        // Quantized to an EVEN byte count: the uplink is a raw PCM16LE
+        // byte stream, and slicing it at an odd offset misaligns every
+        // later sample (lo/hi byte swap = noise-like full-scale garbage).
+        // Rates whose rate*8/125 is not an integer (11025/22050/44100)
+        // would otherwise alternate odd/even slices and corrupt whole
+        // segments at random (verified on-device 2026-12-25: the
+        // "garbage" bytes re-interpreted one byte shifted were the clean
+        // speech all along). The lost byte goes back into the remainder
+        // (bounded at 249), so the average consumption stays exactly
+        // rate*8/125 with no drift.
         final int pending = _origByteRem + rate * 8;
-        final int origBytes = pending ~/ 125;
+        final int origBytes = (pending ~/ 125) & ~1;
         if (_vadBuf.length < origBytes) {
           break; // original data not buffered yet: wait for the next chunk
         }
-        _origByteRem = pending % 125;
+        _origByteRem = pending - origBytes * 125;
         final Uint8List frame =
             Uint8List.fromList(_vadResBuf.sublist(0, 1024));
         _vadResBuf.removeRange(0, 1024);
