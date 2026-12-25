@@ -834,6 +834,12 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
   // (rem = pending - bytes*125, bounded at 249; average consumption
   // stays exactly rate*8/125, no floating-point drift).
   int _origByteRem = 0;
+  // Resampling-grid cursor for _resampleTo16k: input samples absorbed into
+  // the VAD's 16 kHz copy so far, so the copy's output grid continues
+  // across mic chunks instead of restarting at zero phase per chunk. Reset
+  // everywhere the copy is cleared (rate change / disarm / VAD-off drains):
+  // the grid must start over together with the buffer's content.
+  int _resInPos = 0;
   Future<void> _txChain = Future.value();
 
   // The two bottom HUD lines (both scroll right -> left at a steady pace):
@@ -1329,6 +1335,7 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
         _vadResBuf.clear();
         _txBuf.clear();
         _origByteRem = 0;
+        _resInPos = 0;
         if (_playerReady) {
           _playerReady = false;
           unawaited(_native.playerRelease());
@@ -1457,26 +1464,47 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
   /// Resamples mono 16-bit LE PCM from [rate] Hz down/up to 16 kHz with
   /// linear interpolation — used only for the VAD path (the Silero model
   /// accepts 8k/16k and always sees 16 kHz); the uplink keeps the original
-  /// rate. At 16 kHz (or for a too-short buffer) the input is returned
-  /// unchanged. Mild aliasing on downsampling is acceptable for VAD.
+  /// rate. At 16 kHz the input is returned unchanged. Mild aliasing on
+  /// downsampling is acceptable for VAD.
+  ///
+  /// The output grid is CONTINUOUS across mic chunks ([_resInPos] is the
+  /// stateful cursor): output sample m covers input position m*step of the
+  /// one continuing stream, so whatever chunk sizes the recorder delivers,
+  /// the copy's sample q always maps to original sample q*step. Resampling
+  /// each chunk from its own zero phase and flooring its output count
+  /// instead (the earlier form) dropped each chunk's fractional output slot
+  /// (for chunks whose sample count is not a multiple of the step's
+  /// denominator): the copy ran ahead of the original bytes by ~0.3 ms/s of
+  /// session time, so the VAD's decisions referred to audio slightly newer
+  /// than the bytes they gated — segment tails truncated by the accumulated
+  /// drift. With the shared grid the drain's 1024:origBytes pairing stays
+  /// exactly time-aligned at any chunk size.
   Uint8List _resampleTo16k(Uint8List pcm16le, int rate) {
-    if (rate == VaSettings.defaultRate || pcm16le.length < 4) {
-      return pcm16le;
-    }
+    if (rate == VaSettings.defaultRate) return pcm16le;
     final int inSamples = pcm16le.length >> 1;
+    if (inSamples == 0) return pcm16le;
     final double step = rate / 16000.0; // input samples per output sample
-    final int outSamples = (inSamples / step).floor();
-    if (outSamples <= 0) return pcm16le;
+    // Output indices whose input position m*step falls inside this chunk,
+    // [m0, m1): m1 of one chunk equals m0 of the next, so the grid neither
+    // repeats nor skips a slot at any chunk boundary.
+    final int m0 = (_resInPos / step).ceil();
+    final int m1 = ((_resInPos + inSamples) / step).ceil();
+    final int outSamples = m1 - m0;
+    final int base = _resInPos;
+    _resInPos += inSamples;
+    if (outSamples <= 0) return Uint8List(0);
     final Uint8List out = Uint8List(outSamples * 2);
     final ByteData src = ByteData.sublistView(pcm16le);
     final ByteData dst = ByteData.sublistView(out);
-    double pos = 0;
+    double pos = m0 * step; // input position of the first output sample
     for (int i = 0; i < outSamples; i++) {
-      final int i0 = pos.floor();
-      final double frac = pos - i0;
-      final int s0 = src.getInt16(i0 * 2, Endian.little);
-      final int i1 = i0 + 1 < inSamples ? i0 + 1 : i0;
-      final int s1 = src.getInt16(i1 * 2, Endian.little);
+      final double local = pos - base; // position inside this chunk
+      final int i0 = local.floor();
+      final double frac = local - i0;
+      final int c0 = i0.clamp(0, inSamples - 1);
+      final int c1 = (i0 + 1).clamp(0, inSamples - 1);
+      final int s0 = src.getInt16(c0 * 2, Endian.little);
+      final int s1 = src.getInt16(c1 * 2, Endian.little);
       final int sample = (s0 + (s1 - s0) * frac).round();
       dst.setInt16(i * 2, sample.clamp(-32768, 32767), Endian.little);
       pos += step;
@@ -1500,6 +1528,7 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
       // Raw pass-through: the resampled copy is not needed.
       _vadResBuf.clear();
       _origByteRem = 0;
+      _resInPos = 0;
       while (_vadBuf.length >= 1024) {
         if (!_armed) {
           // Disarmed mid-drain (released / F switched off): drop everything
@@ -1521,6 +1550,7 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
           _vadResBuf.clear();
           _txBuf.clear();
           _origByteRem = 0;
+          _resInPos = 0;
           return;
         }
         // Original bytes this 32 ms frame covers — exact integer math:
