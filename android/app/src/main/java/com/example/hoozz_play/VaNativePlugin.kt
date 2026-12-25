@@ -26,8 +26,15 @@ import java.util.concurrent.TimeUnit
  *  the negotiated sample rate (playerWrite feeds PCM chunks, blocking
  *  until the buffer has room), playerStop/playerRelease tear it down.
  *
- * All work runs on one single-thread executor: VAD frames keep their
- * order, and a blocking playerWrite cannot starve the Dart UI thread.
+ * All VAD/control work runs on one single-thread executor (VAD frames keep
+ * their order); player work runs on its OWN single-thread executor. The
+ * split is load-bearing: playerWrite's AudioTrack.write blocks at real-time
+ * pace once the track buffer is full, so during downlink playback the player
+ * thread is occupied ~100% of the time — sharing one executor with
+ * vadProcess starved the per-frame inference for seconds and froze the whole
+ * uplink pipeline exactly while the bot was speaking (barge-in dead at every
+ * sample rate; verified statically 2026-12-26). Neither executor runs on the
+ * platform/UI thread, so the Dart side still never blocks.
  */
 class VaNativePlugin(private val context: Context) :
     MethodChannel.MethodCallHandler {
@@ -50,6 +57,7 @@ class VaNativePlugin(private val context: Context) :
     }
 
     private val executor = Executors.newSingleThreadExecutor()
+    private val playerExecutor = Executors.newSingleThreadExecutor()
     private var vad: SileroVad? = null
     private var track: AudioTrack? = null
 
@@ -98,7 +106,7 @@ class VaNativePlugin(private val context: Context) :
                 // fall back to the default when absent.
                 val rate = (call.arguments as? Number)?.toInt()
                     ?: PLAYER_SAMPLE_RATE
-                executor.submit {
+                playerExecutor.submit {
                     try {
                         if (track == null) {
                             val minBuf = AudioTrack.getMinBufferSize(
@@ -151,7 +159,7 @@ class VaNativePlugin(private val context: Context) :
                     result.error("BadArgs", "playerWrite needs a byte list", null)
                     return
                 }
-                executor.submit {
+                playerExecutor.submit {
                     try {
                         val t = track
                         if (t == null) {
@@ -178,7 +186,7 @@ class VaNativePlugin(private val context: Context) :
                 }
             }
 
-            "playerStop" -> executor.submit {
+            "playerStop" -> playerExecutor.submit {
                 track?.let {
                     try {
                         it.pause()
@@ -190,7 +198,7 @@ class VaNativePlugin(private val context: Context) :
                 result.success(null)
             }
 
-            "playerRelease" -> executor.submit {
+            "playerRelease" -> playerExecutor.submit {
                 track?.let {
                     try {
                         it.stop()
@@ -270,6 +278,7 @@ class VaNativePlugin(private val context: Context) :
             Log.e(TAG, "overlay stop on dispose failed", e)
         }
         executor.shutdown()
+        playerExecutor.shutdown()
         try {
             if (!executor.awaitTermination(1, TimeUnit.SECONDS)) {
                 executor.shutdownNow()
