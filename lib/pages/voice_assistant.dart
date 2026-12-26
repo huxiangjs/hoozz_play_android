@@ -5,6 +5,7 @@
 ///
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
 import 'dart:math' as math;
@@ -212,10 +213,13 @@ abstract final class VaDataType {
 /// calls the link "connected" once that check has passed.
 ///
 class VaLink extends ChangeNotifier {
-  VaLink(this.settings, {required this.onAudio});
+  VaLink(this.settings, {required this.onAudio, required this.onText});
 
   final VaSettings settings;
   final void Function(Uint8List pcm16le) onAudio;
+  final void Function(
+          String text, bool bold, int colorIdx, bool append)
+      onText;
 
   /// The exact plaintext size of every frame (one message per frame).
   static const int packetSize = 1024;
@@ -547,8 +551,32 @@ class VaLink extends ChangeNotifier {
             _pcmRxBytes += n;
             onAudio(frame.sublist(5, 5 + n));
           }
+        } else if (frame[4] == VaDataType.text) {
+          // UTF-8 text message: byte 5 = style (bit0=bold, bit1-2=colorIdx,
+          // bit3=append — see below), bytes 6.. = UTF-8 payload.
+          // Color index: 0=gray, 1=cyan, 2=white.
+          // The frame is zero-PADDED to the fixed packet size (the framing
+          // needs it), so the trailing NULs are stripped before decoding —
+          // otherwise they render as notdef boxes (seen 2026-12-26).
+          if (frame.length > 6) {
+            int end = frame.length;
+            while (end > 6 && frame[end - 1] == 0) {
+              end--;
+            }
+            if (end > 6) {
+              final int style = frame[5];
+              final bool bold = (style & 1) != 0;
+              final int colorIdx = (style >> 1) & 3;
+              // bit3 = continuation: append the text to the LAST log
+              // entry instead of starting a new one (streaming support;
+              // the entry keeps the style of its first frame).
+              final bool append = (style >> 3) & 1 != 0;
+              final String text =
+                  utf8.decode(frame.sublist(6, end), allowMalformed: true);
+              onText(text, bold, colorIdx, append);
+            }
+          }
         }
-        // VaDataType.text: reserved.
       } else {
         // Header is neither "CMD\0" nor "DATA": the shared key differs, so
         // the decrypted payload is garbage — drop the frame (see the class
@@ -723,6 +751,46 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
   // are not re-laid out on every status change.
   final Map<String, TextPainter> _textCache = {};
 
+  // Text messages received from the server (DATA/text frames): displayed
+  // in the top band above the HUD. Each entry: (text, bold, colorIdx).
+  final List<({String text, bool bold, int colorIdx})> _textLog = [];
+  static const List<Color> _textColors = [
+    Color(0x8AFFFFFF), // 0: light gray (default)
+    Color(0xFF22D3EE), // 1: cyan (HUD accent)
+    Color(0xFFFFFFFF), // 2: white (emphasis)
+  ];
+  final ScrollController _textScrollCtrl = ScrollController();
+
+  void _onTextMessage(String text,
+      {required bool bold,
+      required int colorIdx,
+      required bool append}) {
+    setState(() {
+      if (append && _textLog.isNotEmpty) {
+        // Continuation frame (style bit3): append to the LAST entry
+        // instead of starting a new one — the entry keeps the style of
+        // its first frame. An empty log (continuation after a reconnect,
+        // or everything dropped by the cap) falls back to a new entry.
+        final last = _textLog.removeLast();
+        _textLog.add((
+          text: last.text + text,
+          bold: last.bold,
+          colorIdx: last.colorIdx,
+        ));
+      } else {
+        _textLog.add((text: text, bold: bold, colorIdx: colorIdx));
+        // Keep at most 50 messages (drop oldest).
+        if (_textLog.length > 50) _textLog.removeAt(0);
+      }
+    });
+    // Auto-scroll to bottom after the frame lays out.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_textScrollCtrl.hasClients) {
+        _textScrollCtrl.jumpTo(_textScrollCtrl.position.maxScrollExtent);
+      }
+    });
+  }
+
   // The mic session is opened once when the page is shown and kept open
   // until the page is disposed: the noise floor then adapts continuously
   // from the rolling window, so arming (press anywhere / switch) has no
@@ -740,7 +808,6 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
   // startup transient (the amplifier settling click) that would show up as
   // a spike on the wave line and leak into the uplink.
   int _warmup = 0;
-  bool _calibrating = false; // first 2s after open: learning the noise floor
   bool _permissionGranted = false;
 
   // Hold-mode interaction: the whole HUD is the button (press-and-hold
@@ -930,6 +997,7 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
     }
     _textCache.clear();
     _scrollCtrl.dispose();
+    _textScrollCtrl.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -1103,7 +1171,6 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
       }
       _dbWindow.clear();
       _ampCount = 0;
-      _calibrating = true;
       _ampSub = recorder
           .onAmplitudeChanged(const Duration(milliseconds: 50))
           .listen((amplitude) {
@@ -1122,7 +1189,6 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
           _rawLevel = 0; // calibration: learn the noise floor first
           return;
         }
-        _calibrating = false;
         // Noise floor = minimum of the last ~2s (syllable gaps expose it).
         // The session runs continuously, so the rolling minimum always
         // stays fresh — no re-calibration after the initial 2s. Gated
@@ -1197,7 +1263,6 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
       if (mounted) {
         _starting = false;
         _micOpen = false;
-        _calibrating = false;
         _showError(AppLocalizations.of(context)!.vaStartFailed('$e'));
       }
     }
@@ -1208,7 +1273,6 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
   Future<void> _closeMic() async {
     _micOpen = false;
     _starting = false;
-    _calibrating = false;
     _rawLevel = 0;
     await _ampSub?.cancel();
     await _streamSub?.cancel();
@@ -1271,7 +1335,10 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
       unawaited(_restartMicSession());
     }
     settings.addListener(_onVaSettingsChanged);
-    final VaLink link = VaLink(settings, onAudio: _playAudio);
+    final VaLink link = VaLink(settings,
+        onAudio: _playAudio,
+        onText: (text, bold, colorIdx, append) => _onTextMessage(text,
+            bold: bold, colorIdx: colorIdx, append: append));
     _link = link;
     link.addListener(_onLinkChanged);
     link.start();
@@ -1917,10 +1984,11 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
     final double topInset = MediaQuery.of(context).viewPadding.top;
     final Size screen = MediaQuery.of(context).size;
     // The HUD geometry (ring, text) is keyed to the screen's short side, so
-    // it is identical in every orientation. The full vertical layout (title
-    // above the ring, status lines below) needs ~1.5x that; when the screen
-    // is shorter (landscape) the page scrolls vertically instead of clipping
-    // (canvas drawing fails silently — no overflow bars to catch it).
+    // it is identical in every orientation. The HUD cluster is bottom-
+    // anchored; the band above it is reserved for the server text display.
+    // The extra 1.5x height keeps landscape (short screen) scrollable
+    // instead of clipping (canvas drawing fails silently — no overflow bars
+    // to catch it).
     final double layoutM = math.min(screen.width, screen.height);
     final double contentHeight = math.max(screen.height, 1.5 * layoutM);
 
@@ -1954,6 +2022,73 @@ class _VoiceAssistantPageState extends State<VoiceAssistantPage>
                   painter: _VoiceAssistantPainter(this, layoutM),
                 ),
               ),
+            ),
+          ),
+          // Text message band: floats over the page background (transparent
+          // fill — the user's call 2026-12-26; only a thin cyan border
+          // marks it) above the HUD. Its bottom edge clears the HIGHEST
+          // ring element (the outer tick tips at c.dy - rOuter - 0.022m =
+          // screen.height - 1.147*layoutM) plus a 0.03m gap; landscape
+          // gets a short top band instead of an inverted box. Always
+          // visible (the user's call 2026-12-26: while disconnected the
+          // empty band read as a layout hole) — until the first message
+          // arrives it shows a dim placeholder line instead of the log.
+          Positioned(
+            top: topInset + 60,
+            left: 24,
+            right: 24,
+            bottom: math.max(
+                0,
+                screen.height -
+                    math.max(topInset + 160,
+                        screen.height - 1.177 * layoutM)),
+            child: Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: _cyan.withValues(alpha: 0.15),
+                  width: 1,
+                ),
+              ),
+              child: _textLog.isEmpty
+                  ? Center(
+                      child: Text(
+                        'AWAITING SERVER TEXT',
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12,
+                          height: 1.3,
+                          letterSpacing: 2,
+                          color: _cyan.withValues(alpha: 0.5),
+                        ),
+                      ),
+                    )
+                  : ListView.builder(
+                      controller: _textScrollCtrl,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
+                      itemCount: _textLog.length,
+                      itemBuilder: (context, index) {
+                        final entry = _textLog[index];
+                        final color = _textColors[
+                            entry.colorIdx.clamp(0, _textColors.length - 1)];
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Text(
+                            entry.text,
+                            style: TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 12,
+                              height: 1.3,
+                              color: color,
+                              fontWeight: entry.bold
+                                  ? FontWeight.w700
+                                  : FontWeight.w400,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
             ),
           ),
           Positioned(
@@ -2104,8 +2239,13 @@ class _VoiceAssistantPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final c = Offset(size.width / 2, size.height / 2);
     final m = layoutM;
+    // The HUD cluster (ring + rate chips + wave/data lines, all keyed to
+    // c) is bottom-anchored: its lowest element (the uplink data line at
+    // c.dy + 0.615m) keeps a small margin above the canvas bottom; the
+    // empty band above is reserved for the server text display.
+    // (Was size.height / 2: title above the ring, status lines below.)
+    final c = Offset(size.width / 2, size.height - 0.665 * m);
 
     final rOuter = 0.46 * m;
     final rSeg = 0.385 * m;
@@ -2334,16 +2474,6 @@ class _VoiceAssistantPainter extends CustomPainter {
     }
 
     // --- text readouts ----------------------------------------------------
-    // 0.113m above the outer ring: centered in the empty band between the
-    // top of the content and the ring.
-    _text(
-      canvas,
-      'Voice Assistant',
-      Offset(c.dx, c.dy - rOuter - 0.113 * m),
-      0.046 * m,
-      _cyanBright.withValues(alpha: 0.95),
-      letterSpacing: 6,
-    );
     // Up/down PCM rate: a filled direction arrow (up = app -> PC, down =
     // PC -> app) plus the rate, one compact block per side.
     _bandReadout(
@@ -2359,40 +2489,6 @@ class _VoiceAssistantPainter extends CustomPainter {
       Offset(c.dx + 0.27 * m, c.dy - 0.34 * m),
       m,
       up: false,
-    );
-    // --- status readouts (pinned near the bottom edge) -------------------
-    // The mic opens with the page: STARTING while the session comes up,
-    // CALIBRATING while the first 2s learn the noise floor, LISTENING
-    // whenever armed, STANDBY otherwise.
-    final String status = home._armed
-        ? 'LISTENING'
-        : (home._starting
-            ? 'STARTING'
-            : (home._calibrating ? 'CALIBRATING' : 'STANDBY'));
-    _text(
-      canvas,
-      status,
-      Offset(c.dx, size.height - 0.12 * m),
-      0.030 * m,
-      (home._armed || home._starting || home._calibrating ? _cyanBright : _cyan)
-          .withValues(alpha: 0.85),
-      letterSpacing: 4,
-      mono: true,
-    );
-    _text(
-      canvas,
-      home._armed
-          ? 'VOICE INTERFACE ACTIVE'
-          : (home._starting
-              ? 'INITIALIZING AUDIO'
-              : (home._calibrating
-                  ? 'MEASURING NOISE FLOOR'
-                  : 'AWAITING VOICE INPUT')),
-      Offset(c.dx, size.height - 0.088 * m),
-      0.020 * m,
-      _cyan.withValues(alpha: 0.45),
-      letterSpacing: 2,
-      mono: true,
     );
   }
 
@@ -2546,33 +2642,8 @@ class _VoiceAssistantPainter extends CustomPainter {
     return p;
   }
 
-  void _text(
-    Canvas canvas,
-    String text,
-    Offset center,
-    double fontSize,
-    Color color, {
-    double letterSpacing = 0,
-    bool mono = false,
-    bool backplate = false,
-  }) {
-    final painter = _getPainter(text, fontSize, color, letterSpacing, mono);
-    final topLeft = center - Offset(painter.width / 2, painter.height / 2);
-    if (backplate) {
-      final pad = fontSize * 0.6;
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          topLeft & Size(painter.width + pad * 2, painter.height + pad * 2),
-          Radius.circular(fontSize * 0.8),
-        ),
-        Paint()..color = const Color(0xB4020509),
-      );
-    }
-    painter.paint(canvas, topLeft);
-  }
-
-  /// Cached TextPainter (keyed like [_text]); the bandwidth readouts look
-  /// this up to lay the arrow next to the exact text width.
+  /// Cached TextPainter (keyed by text + style); the bandwidth readouts
+  /// look this up to lay the arrow next to the exact text width.
   TextPainter _getPainter(
     String text,
     double fontSize,
